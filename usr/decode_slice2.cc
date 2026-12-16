@@ -256,19 +256,27 @@ int CheckAMANEQHeader(AmQStrTdc::Data::v1::Bits bits) {
 struct StfMetaTree {
   uint32_t ip_addr = 0;
   uint32_t tf_id   = 0;
+  uint32_t payload_bytes = 0;
   TTree tree{"tree2", "STFs with the META bit set"};
 
   StfMetaTree() {
     tree.Branch("ip_addr", &ip_addr, "ip_addr/i");
     tree.Branch("tf_id",   &tf_id,   "tf_id/i");
+    tree.Branch("payload_bytes", &payload_bytes, "payload_bytes/i");
   }
 
-  void FillIfMeta(const SubTimeFrame::v1::Header& stf) {
+  void FillIfMeta(const SubTimeFrame::v1::Header& stf,
+                  const HeartbeatFrame::Header& hbf) {
     if ((stf.type & SubTimeFrame::v1::META) == 0) {
       return;
     }
     ip_addr = stf.femId;
     tf_id   = stf.timeFrameId;
+    if (hbf.length < sizeof(HeartbeatFrame::Header)) {
+      throw runtime_error("Invalid HBF length for STF_META");
+    }
+    // Exclude the HBF header, but count the heartbeat delimiter words.
+    payload_bytes = hbf.length - sizeof(HeartbeatFrame::Header);
     tree.Fill();
   }
 };
@@ -336,7 +344,6 @@ int ReadMeta(int n_fe, ifstream* ifs, StfMetaTree& stf_meta, HbdTree& hbd,
       return -1;
     }
     ReadExact(ifs, reinterpret_cast<char*>(&h_stf) + sizeof(uint64_t), sizeof(SubTimeFrame::v1::Header) - sizeof(uint64_t));
-    stf_meta.FillIfMeta(h_stf);
     // HRTBEAT
     read_u64_le(*ifs, buf);
 	  flag = CheckHeader(buf);
@@ -345,6 +352,7 @@ int ReadMeta(int n_fe, ifstream* ifs, StfMetaTree& stf_meta, HbdTree& hbd,
       return -1;
     }
     ReadExact(ifs, reinterpret_cast<char*>(&h_hbf) + sizeof(uint64_t), sizeof(HeartbeatFrame::Header) - sizeof(uint64_t));
+    stf_meta.FillIfMeta(h_stf, h_hbf);
     auto length = h_hbf.length / 8 - kDataSize[kHeartbeatFrame];
     AmQStrTdc::Data::v1::Bits hbd1{}, hbd2{};
     uint8_t valid = 0;
@@ -558,7 +566,6 @@ int main(int argc, char* argv[]) {
             return -1;
           }
     	    ReadExact(&ifs, reinterpret_cast<char*>(&h_stf) + sizeof(uint64_t), sizeof(SubTimeFrame::v1::Header) - sizeof(uint64_t));
-          stf_meta.FillIfMeta(h_stf);
           fem_type.push_back(h_stf.femType);
           tmp_ip_addr = h_stf.femId;
           tmp_ip2 = (tmp_ip_addr >> 8) & 0xFF;
@@ -571,6 +578,7 @@ int main(int argc, char* argv[]) {
             return -1;
           }
           ReadExact(&ifs, reinterpret_cast<char*>(&h_hbf) + sizeof(uint64_t), sizeof(HeartbeatFrame::Header) - sizeof(uint64_t));
+          stf_meta.FillIfMeta(h_stf, h_hbf);
           auto length = h_hbf.length / 8 - kDataSize[kHeartbeatFrame];
           for (int k = 0; k < length; ++k) {
             read_u64_le(ifs, buf);

@@ -17,4 +17,9 @@ in_name=$IN_PATH/run$run_id_str.dat
 #out_name=$OUT_PATH/run${run_id_str}_slice.root
 out_name=$OUT_PATH/run${run_id_str}.root
 
+if [ ! -f "$in_name" ]; then
+  echo $in_name does not exist
+  exit
+fi
+
 time $BIN_NAME $in_name $out_name
